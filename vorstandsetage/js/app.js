@@ -1,14 +1,11 @@
 // Start, Navigation und Bedienung.
 import * as K from './kern.js';
 import { S, ui, limits, merke, vergiss, merkeE, melde, beiAenderung, team, person, finde, heute, lade, sicherung, wiederherstellen, protokolliere, uid, LISTEN } from './zustand.js';
-import * as M from './motor.js'; import * as V from './ansichten.js'; import { FELDER } from './team.js';
+import * as M from './motor.js'; import * as V from './ansichten.js'; import { FELDER } from './team.js'; import * as H from './hirn.js'; import { ORTE } from './orte.js';
 const $ = i => document.getElementById(i), seite = $('seite');
-// Raumflächen aus der Kamera des gerenderten Bildes, in Prozent (render/hq.py).
-const RAUM = { strategie: [[10.78, 46.4], [26.52, 45.5], [27.5, 14], [12.64, 14.7]], finanzen: [[26.52, 45.5], [42.16, 44.6], [42.28, 13.3], [27.5, 14]], vorsitz: [[42.16, 44.6], [57.71, 43.8], [56.98, 12.5], [42.28, 13.3]], technik: [[57.71, 43.8], [73.17, 42.9], [71.6, 11.8], [56.98, 12.5]], betrieb: [[73.17, 42.9], [88.54, 42.1], [86.14, 11.1], [71.6, 11.8]], risiko: [[5.53, 90.5], [23.63, 89.4], [24.93, 50.7], [7.97, 51.7]], boardroom: [[23.63, 89.4], [59.45, 87.1], [58.52, 48.8], [24.93, 50.7]], wachstum: [[59.45, 87.1], [77.19, 86], [75.15, 47.9], [58.52, 48.8]], recherche: [[77.19, 86], [94.8, 84.8], [91.68, 46.9], [75.15, 47.9]] };
 const NAV = [['zentrale', 'Zentrale'], ['team', 'Team'], ['boardroom', 'Boardroom'], ['ideen', 'Ideen'], ['projekte', 'Projekte'], ['rangliste', 'Rangliste'], ['einstellungen', 'Einstellungen']];
 const weg = () => { const h = decodeURIComponent(location.hash.slice(1)) || 'zentrale', m = h.match(/^(agent|projekt|sitzung)-(.+)$/); return m ? { s: m[1], id: m[2] } : { s: NAV.some(n => n[0] === h) ? h : 'zentrale' }; };
 const gehe = h => { if (location.hash === h) zeichne(); else location.hash = h; };
-const dunkel = () => { const t = document.documentElement.dataset.theme; return t ? t === 'dark' : matchMedia('(prefers-color-scheme:dark)').matches; };
 
 /* ---------- Zeichnen: nur bei Änderungen, nie im Hintergrund ---------- */
 let geplant = false, bildKey = '';
@@ -17,7 +14,7 @@ function male() {
   const w = weg(), a = document.activeElement, fid = a && seite.contains(a) ? a.id : '', wahl = fid && 'selectionStart' in a ? [a.selectionStart, a.selectionEnd] : null;
   const sek = { agent: 'team', sitzung: 'boardroom', projekt: finde('projekte', w.id)?.kind === 'idee' ? 'ideen' : 'projekte' }[w.s] || w.s;
   $('nav').innerHTML = NAV.map(([h, t]) => `<a href="#${h}" ${h === sek ? 'aria-current="page"' : ''}>${t}</a>`).join('');
-  $('budget').innerHTML = `${+heute().n} von ${+limits().tag}<span> heute</span>`;
+  $('budget').innerHTML = `${+heute().n} von ${+limits().tag}<span> heute</span>`; $('budget').title = `${heute().arb || 0} von ${+limits().arbeiter} Arbeiter-Anfragen`;
   const n = M.laufend.size, h = $('halt'); h.textContent = S.e.halt ? 'Wieder freigeben' : n ? `Alles stoppen (${n})` : 'Alles stoppen'; h.className = S.e.halt || n ? 'an' : '';
   const b = $('banner'), bt = [S.e.halt ? 'Not-Halt ist aktiv. Niemand arbeitet, bis du oben rechts wieder freigibst.' : '', S.hinweis].filter(Boolean).join(' '); b.hidden = !bt; b.textContent = bt;
   if (S.phase === 'laden') return;
@@ -27,17 +24,21 @@ function male() {
   seite.innerHTML = html;
   if (fid) { const e = $(fid); if (e) { e.focus({ preventScroll: true }); if (wahl && e.setSelectionRange) try { e.setSelectionRange(...wahl); } catch { /* Zahlenfelder */ } } }
 }
+/** Übersetzt die echte Aufgabenliste in Glut und Signale. */
 function bild(w) {
-  const aus = (S.e.bilder || 'sparsam') === 'aus', s = !aus && (w.s === 'zentrale' ? 'zentrale' : w.s === 'agent' && RAUM[w.id] ? w.id : w.s === 'boardroom' ? 'boardroom' : ''), k = s + (S.e.bilder || '') + (s === 'zentrale' ? dunkel() : ''), e = $('bild');
-  e.hidden = !s;
-  if (k !== bildKey) {
-    bildKey = k; const g = S.e.bilder === 'hoch' ? '' : '-s';
-    e.innerHTML = s === 'zentrale' ? `<div class="etage"><img src="img/${dunkel() ? 'nacht' : 'tag'}${g}.webp" width="2000" height="620" alt="Blick in die Vorstandsetage mit acht Büros und dem Boardroom">${Object.entries(RAUM).map(([id, p]) => `<a class="tuer" tabindex="-1" aria-hidden="true" href="#${id === 'boardroom' ? id : 'agent-' + id}" style="clip-path:polygon(${p.map(q => q.join('% ') + '%').join(',')})"></a>`).join('')}<div id="schilder"></div></div>` : s ? `<div class="raum">${V.bild(s)}</div>` : '';
-  }
-  if (s === 'zentrale') $('schilder').innerHTML = Object.entries(RAUM).map(([id, p]) => {
-    const x = (p[0][0] + p[1][0]) / 2, y = (p[0][1] + p[1][1]) / 2 - 2; if (id === 'boardroom') { const an = S.aufgaben.some(t => t.sid && t.st === 'läuft'); return `<a class="schild ${an ? 'aktiv' : ''}" style="left:${x}%;top:${y}%" href="#boardroom">Boardroom${an ? '<small>Sitzung läuft</small>' : ''}</a>`; }
-    const a = team().find(q => q.id === id); if (!a) return ''; const [k2, t] = V.zustandVon(a); return `<a class="schild ${k2}" style="left:${x}%;top:${y}%" href="#agent-${id}" title="${K.esc(a.name)}">${K.esc(a.kurz || a.rolle)}${k2 ? `<small>${t}</small>` : ''}</a>`;
-  }).join('');
+  const aus = (S.e.bilder || 'sparsam') === 'aus', s = !aus && ['zentrale', 'boardroom', 'sitzung'].includes(w.s) ? (w.s === 'zentrale' ? 'gross' : 'klein') : '', e = $('bild'), k = s && 'an' + (S.e.bilder || '');
+  e.hidden = !s; e.className = s; $('haupt').className = w.s === 'zentrale' && s ? 'zentrale' : w.s === 'zentrale' ? 'zentrale ohne' : '';
+  if (k !== bildKey) { bildKey = k; if (s) H.baue(e, S.e.bilder === 'hoch'); else { H.weg(); e.innerHTML = ''; } } if (!s) return;
+  const l = team(), da = new Set(l.map(a => a.id)), run = S.aufgaben.filter(t => t.st === 'läuft'), wart = S.aufgaben.filter(t => t.st === 'wartet' && M.scharf.has(t.id)), aktiv = new Set(run.map(t => t.person)), kanten = [], von = i => { const q = auf(i); return q && da.has(q.person) ? q.person : null; };
+  l.forEach(a => { if (M.laufend.has('chat-' + a.id)) { aktiv.add(a.id); kanten.push({ von: 'du', nach: a.id, aktiv: true }); } }); S.projekte.filter(p => p.plant).forEach(() => { aktiv.add('vorsitz'); kanten.push({ von: 'du', nach: 'vorsitz', aktiv: true }); });
+  run.forEach(t => { if (t.sid) { aktiv.add('boardroom'); kanten.push(t.art === 'protokoll' ? { von: 'boardroom', nach: t.person, aktiv: true } : { von: t.person, nach: 'boardroom', aktiv: true }); return; } const q = [...new Set(t.braucht.map(von).filter(x => x && x !== t.person))]; (q.length ? q : [da.has(t.von) && t.von !== t.person ? t.von : 'du']).forEach(x => kanten.push({ von: x, nach: t.person, aktiv: true })); if (t.web && S.suche) kanten.push({ von: 'web', nach: t.person, aktiv: false }); });
+  const spuren = new Map(); S.aufgaben.filter(t => t.st === 'fertig' && da.has(t.person) && t.person).slice(-14).forEach(t => t.braucht.map(von).forEach(x => { if (x && x !== t.person) spuren.set(x + t.person, { von: x, nach: t.person }); }));
+  const kz = t => t.length > 34 ? t.slice(0, 32).trimEnd() + '…' : t, eigen = l.filter(a => !ORTE[a.id]);
+  H.zeige({ aktiv, wartet: new Set(wart.map(t => t.person)), pause: new Set(Object.keys(S.e.pausiert || {})), kanten, spuren: [...spuren.values()] }, [
+    ...l.map(a => { const [k2] = V.zustandVon(a), t = run.find(x => x.person === a.id), n = wart.filter(x => x.person === a.id).length, i = eigen.indexOf(a); return { id: a.id, ort: i < 0 ? null : [60 + (i % 3) * 13, 88 + Math.floor(i / 3) * 7], name: a.kurz || a.rolle, klasse: aktiv.has(a.id) ? 'aktiv' : k2, titel: a.name, ziel: '#agent-' + a.id, punkte: V.punkte(t), text: t ? t.sid ? 'spricht im Boardroom' : t.phase ? V.phase(t) : kz(t.auftrag) : M.laufend.has('chat-' + a.id) ? 'antwortet dir' : aktiv.has(a.id) ? 'stellt den Plan auf' : k2 === 'pause' ? 'pausiert' : k2 === 'bitte' ? 'braucht dein Ja' : n ? (n === 1 ? 'ein Auftrag wartet' : n + ' Aufträge warten') : '' }; }),
+    { id: 'boardroom', name: 'Boardroom', klasse: 'kern ' + (aktiv.has('boardroom') ? 'aktiv' : ''), ziel: '#' + (run.find(t => t.sid) ? 'sitzung-' + run.find(t => t.sid).sid : 'boardroom'), text: aktiv.has('boardroom') ? 'tagt' : S.projekte.some(p => p.danach && !p.danach.sid && p.st !== 'fertig' && S.aufgaben.some(t => t.pid === p.id && M.scharf.has(t.id) && t.st !== 'fertig')) ? 'tagt danach' : '' },
+    ...(kanten.some(k3 => k3.von === 'du') ? [{ id: 'du', name: 'Du', klasse: 'aussen', ziel: '#zentrale', text: '' }] : []), ...(kanten.some(k3 => k3.von === 'web') ? [{ id: 'web', name: 'Web', klasse: 'aussen', ziel: '#einstellungen', text: 'Suche erlaubt' }] : []),
+  ]);
 }
 M.verbinde((k, t) => { if (document.hidden) return; const e = seite.querySelector(`[data-live="${CSS.escape(k)}"]`); if (e) { const unten = e.scrollHeight - e.scrollTop - e.clientHeight < 40; e.textContent = t || 'Denkt nach …'; if (unten) e.scrollTop = e.scrollHeight; } }, meldung);
 let mt; function meldung(t, ziel) { const e = $('meldung'); e.replaceChildren(t); if (ziel && ziel !== location.hash) { const a = document.createElement('a'); a.href = ziel; a.textContent = 'Ansehen'; e.append(a); } e.hidden = false; clearTimeout(mt); mt = setTimeout(() => { e.hidden = true; }, 7000); }
@@ -72,14 +73,15 @@ $('tontempo').onclick = e => { const s = [1, 1.2, 1.4, .8], t = s[(s.indexOf(Num
 $('halt').onclick = () => S.e.halt ? M.freigeben() : M.notHalt();
 
 /* ---------- Aktionen ---------- */
+const vomPult = () => { const z = brauche('ziel'), b = wert('z-board'), p = M.neuesProjekt(z); if (b) { p.danach = { thema: `Was machen wir mit den Ergebnissen zu „${p.titel}“? Welcher Weg ist der beste?`, personen: [] }; merke('projekte', p); } leere('ziel'); $('ziel').value = ''; return p; };
 const auf = id => finde('aufgaben', id), pro = id => finde('projekte', id), sit = id => finde('sitzungen', id);
 const loesche = p => { M.haltAlles(S.aufgaben.filter(t => t.pid === p.id)); for (const l of ['aufgaben', 'sitzungen', 'vorschlaege']) S[l].filter(x => x.pid === p.id).forEach(x => vergiss(l, x)); vergiss('projekte', p); };
 const A = {
   sicher(v) { ui.sicher = v; setTimeout(() => { if (ui.sicher === v) { ui.sicher = ''; zeichne(); } }, 6000); },
-  fuell(v) { ui.entwurf.ziel = v; male(); const e = $('ziel'); e.focus(); e.setSelectionRange(v.length, v.length); },
-  plan() { const p = M.neuesProjekt(brauche('ziel')); leere('ziel'); M.plane(p); gehe('#projekt-' + p.id); },
+  plan() { const p = vomPult(); M.plane(p); gehe('#projekt-' + p.id); },
+  los() { const p = vomPult(); p.los = true; M.plane(p, true).then(() => { delete p.los; if (p.planFehler) meldung(p.planFehler, '#projekt-' + p.id); }); meldung('Das Team legt los.', '#projekt-' + p.id); },
+  jetzttagen(v) { M.beruf(pro(v)); }, ohneboard(v) { const p = pro(v); delete p.danach; merke('projekte', p); },
   idee() { const p = M.neuesProjekt(brauche('ziel'), 'idee'); leere('ziel'); gehe('#projekt-' + p.id); },
-  zurSitzung() { ui.entwurf['s-thema'] = brauche('ziel'); leere('ziel'); gehe('#boardroom'); },
   ineu() { const p = M.neuesProjekt(brauche('i-neu'), 'idee'); leere('i-neu'); gehe('#projekt-' + p.id); },
   pneu(v) { const p = M.neuesProjekt(brauche('p-neu')); leere('p-neu'); if (v) M.plane(p); gehe('#projekt-' + p.id); },
   planen(v) { M.plane(pro(v)); }, planstopp(v) { M.laufend.get('plan-' + v)?.abort(); },
@@ -92,7 +94,7 @@ const A = {
     p.beschluesse.push({ text: b + (t ? ': ' + t : ''), at: Date.now() }); leere('ie-' + id); protokolliere('beschluss', `${b}: ${p.titel}`);
     if (was === 'umsetzen') { p.kind = 'projekt'; p.st = 'offen'; merke('projekte', p); M.plane(p); } else { p.st = was === 'verwerfen' ? 'verworfen' : 'in Überarbeitung'; merke('projekte', p); if (was === 'ueberarbeiten') { M.neueAufgabe({ person: 'strategie', auftrag: `Überarbeite die Idee nach den Einwänden${t ? ` und dieser Vorgabe: ${t}` : ''}. Liefere die neue Fassung der Idee und sage, welche Einwände damit erledigt sind.`, pid: id, braucht: S.aufgaben.filter(x => x.pid === id && x.st === 'fertig').slice(-6).map(x => x.id) }); M.pumpe(); } }
   },
-  auftrag(v) { const t = brauche('na-' + v), m = wert('na-m-' + v) ? S.aufgaben.filter(x => x.pid === v && x.st === 'fertig').slice(-6).map(x => x.id) : [], w = wert('na-w-' + v); M.neueAufgabe({ person: w, auftrag: t, pid: v, braucht: m, web: !!wert('na-s-' + v) || (!$('na-s-' + v) && !!person(w).web) }); leere('na-' + v); M.pumpe(); },
+  auftrag(v) { const t = brauche('na-' + v), m = wert('na-m-' + v) ? S.aufgaben.filter(x => x.pid === v && x.st === 'fertig').slice(-6).map(x => x.id) : [], w = wert('na-w-' + v); M.neueAufgabe({ person: w, auftrag: t, pid: v, braucht: m, web: $('na-s-' + v) ? !!wert('na-s-' + v) : undefined }); leere('na-' + v); M.pumpe(); },
   selbst(v) { const a = person(wert('na-w-' + v)); M.neueAufgabe({ person: a.id, auftrag: `Sieh dir den Projektstand und die bisherigen Ergebnisse an und finde höchstens zwei entscheidende Lücken aus deinem Fachgebiet, vor allem: ${a.initiative || 'was andere übersehen'}. Schließe die wichtigste Lücke gleich selbst. Wenn nichts fehlt, sage das in einem Satz.`, pid: v, braucht: S.aufgaben.filter(x => x.pid === v && x.st === 'fertig').slice(-6).map(x => x.id) }); M.pumpe(); },
   prahmen(v) { const p = pro(v), b = zahl('pb-' + v, 1, 500); Object.assign(p, { ziel: brauche('pz-' + v), rahmen: wert('pr-' + v), budget: b, auto: wert('pa-' + v), pruefen: wert('pp-' + v) }); leere('pz-' + v, 'pr-' + v, 'pb-' + v, 'pa-' + v, 'pp-' + v); merke('projekte', p); meldung('Gespeichert.'); M.pumpe(); },
   ppause(v) { const p = pro(v); p.pausiert = !p.pausiert; if (p.pausiert) S.aufgaben.filter(t => t.pid === v && t.st === 'läuft').forEach(M.stoppe); merke('projekte', p); M.pumpe(); },
@@ -107,7 +109,7 @@ const A = {
   kopie(v) { const t = auf(v); kopiere(t.text + (t.src?.length ? '\n\nQuellen:\n' + t.src.map(x => x.title + ' ' + x.url).join('\n') : '')); },
   lies(v) { const t = auf(v); vorlesen([{ text: t.text, voice: person(t.person)?.stimme }]); },
   pruefen(v) { M.pruefen(auf(v)); M.pumpe(); meldung('Die Gegenprüfung ist beauftragt.'); },
-  besser(v) { ui.besser = ui.besser === v ? '' : v; }, bessern(v) { const t = auf(v), a = wert('bt-' + v) || 'Verbessere das Ergebnis: genauer, kürzer und mit klar markierten Annahmen.'; M.neueAufgabe({ person: wert('bp-' + v), auftrag: a, pid: t.pid, braucht: [...new Set([...(t.art === 'pruefung' ? t.braucht : []), t.id])], web: false }); ui.besser = ''; leere('bt-' + v, 'bp-' + v); M.pumpe(); },
+  besser(v) { ui.besser = ui.besser === v ? '' : v; }, bessern(v) { const t = auf(v), a = wert('bt-' + v) || 'Verbessere das Ergebnis: genauer, kürzer und mit klar markierten Annahmen.'; M.neueAufgabe({ person: wert('bp-' + v), auftrag: a, pid: t.pid, braucht: [...new Set([...(t.art === 'pruefung' ? t.braucht : []), t.id])] }); ui.besser = ''; leere('bt-' + v, 'bp-' + v); M.pumpe(); },
   vja(v) { const x = finde('vorschlaege', v); x.st = 'angenommen'; merke('vorschlaege', x); M.neueAufgabe({ person: x.an, auftrag: x.auftrag, pid: x.pid, braucht: [x.quelle].filter(i => auf(i)), von: x.von, tiefe: x.tiefe }); protokolliere('freigabe', x.auftrag); M.pumpe(); },
   vnein(v) { const x = finde('vorschlaege', v); x.st = 'abgelehnt'; merke('vorschlaege', x); },
   tagen() { const wer = team().filter(a => wert('sw-' + a.id)).map(a => a.id); if (wer.length < 2 || wer.length > 8) throw new Error('Wähle 2 bis 8 Personen.'); const s = M.tagen({ thema: brauche('s-thema'), wer, pid: wert('s-pid'), gegenrede: wert('s-gegen') }); leere('s-thema', 's-pid'); gehe('#sitzung-' + s.id); },
@@ -118,11 +120,12 @@ const A = {
   sexport(v) { const s = sit(v); sichere('sitzung-' + name(s.thema) + '.md', `# Sitzung: ${s.thema}\n\n${s.beschluss ? `**Beschluss:** ${s.beschluss}\n\n` : ''}${S.aufgaben.filter(t => t.sid === v && t.st === 'fertig').map(mdAufgabe).join('\n---\n\n')}`); },
   sweg(v) { M.haltAlles(S.aufgaben.filter(t => t.sid === v)); S.aufgaben.filter(t => t.sid === v).forEach(t => vergiss('aufgaben', t)); vergiss('sitzungen', sit(v)); gehe('#boardroom'); },
   reiter(v) { ui.reiter = v; },
-  senden(v) { const t = brauche('ch-' + v), w = !!wert('cw-' + v); leere('ch-' + v); M.sprich(v, t, w).catch(e => meldung(M.fehlertext(e))); male(); $('ch-' + v)?.focus(); }, chatstopp(v) { M.laufend.get('chat-' + v)?.abort(); },
+  neuantwort(v) { const w = $('cw-' + v) ? !!wert('cw-' + v) : true; M.sprich(v, null, w).catch(e => meldung(M.fehlertext(e))); },
+  senden(v) { const t = brauche('ch-' + v), w = $('cw-' + v) ? !!wert('cw-' + v) : true; leere('ch-' + v); M.sprich(v, t, w).catch(e => meldung(M.fehlertext(e))); male(); $('ch-' + v)?.focus(); }, chatstopp(v) { M.laufend.get('chat-' + v)?.abort(); },
   sprich(i) { const id = weg().id; vorlesen([{ text: finde('chat', id).msgs[+i].t, voice: person(id).stimme }]); },
   merken(i) { const id = weg().id; merke('mem-' + id, { id: uid(), von: id, text: finde('chat', id).msgs[+i].t.slice(0, 1200), fest: true, at: Date.now() }); meldung('Ins Gedächtnis übernommen.'); },
   alsauftrag(i) { const id = weg().id; ui.entwurf['da-' + id] = finde('chat', id).msgs[+i].t.slice(0, 1500); ui.reiter = 'auftraege'; },
-  direkt(v) { M.neueAufgabe({ person: v, auftrag: brauche('da-' + v), web: !!wert('dw-' + v) }); leere('da-' + v); M.pumpe(); },
+  direkt(v) { M.neueAufgabe({ person: v, auftrag: brauche('da-' + v), web: $('dw-' + v) ? !!wert('dw-' + v) : undefined }); leere('da-' + v); M.pumpe(); },
   notiz(v) { merke('mem-' + v, { id: uid(), von: v, text: brauche('mn-' + v), fest: true, at: Date.now() }); leere('mn-' + v); },
   mfest(v) { const [a, id] = v.split('|'), m = S.mem[a].find(x => x.id === id); m.fest = true; merke('mem-' + a, m); }, mweg(v) { const [a, id] = v.split('|'); vergiss('mem-' + a, S.mem[a].find(x => x.id === id)); },
   profil(v) { const a = person(v), alt = finde('agenten', v) || { id: v }; Object.assign(alt, { name: brauche('pf-name'), rolle: brauche('pf-rolle'), stimme: wert('pf-stimme'), web: wert('pf-web'), version: (a.version || 1) + 1 }); if (alt.rolle !== a.rolle) alt.kurz = alt.rolle; FELDER.forEach(([f]) => { alt[f] = wert('pf-' + f); }); merke('agenten', alt); leerePf(); meldung('Profil gespeichert.'); },
@@ -136,9 +139,9 @@ const A = {
   tweg(v) { vergiss('toepfe', finde('toepfe', v)); }, korr(v) { ui.korr = ui.korr === v ? '' : v; leere('kp', 'kg'); },
   korrja(v, b, echt) { const k = K.korrektur(S.konto, v, Number(wert('kp')), wert('kg'), echt); merke('konto', k); ui.korr = ''; leere('kp', 'kg'); protokolliere('korrektur', `${person(k.person).name}: ${k.punkte} (${k.notiz})`); },
   rubrik() { merkeE({ rubrik: Object.fromEntries(K.RUBRIK.map(([k]) => [k, zahl('ru-' + k, 0, 100)])) }); K.RUBRIK.forEach(([k]) => leere('ru-' + k)); meldung('Gespeichert.'); },
-  grenzen() { const l = {}; for (const [k, a, b] of [['tag', 1, 500], ['person', 1, 200], ['projekt', 1, 500], ['parallel', 1, 3], ['versuche', 1, 10], ['tiefe', 0, 4]]) l[k] = zahl('li-' + k, a, b); merkeE({ limits: l, tiefe: wert('e-tiefe') }); Object.keys(l).forEach(k => leere('li-' + k)); leere('e-tiefe'); meldung('Gespeichert.'); M.pumpe(); },
-  ton() { merkeE({ ton: wert('e-ton'), sprache: wert('e-sprache') || 'Deutsch', derb: wert('e-derb'), coaching: wert('e-coaching'), ueber: wert('e-ueber') }); leere('e-ton', 'e-sprache', 'e-derb', 'e-coaching', 'e-ueber'); meldung('Gespeichert.'); },
-  messen() { messen(); }, sichern() { sichere(`vorstandsetage-${K.tag()}.json`, sicherung()); }, sichernkopie() { kopiere(sicherung()); },
+  grenzen() { const l = {}; for (const [k, a, b] of [['tag', 1, 500], ['arbeiter', 0, 1000], ['arbeiterZugleich', 1, 5], ['person', 1, 200], ['projekt', 1, 500], ['parallel', 1, 3], ['versuche', 1, 10], ['tiefe', 0, 4]]) l[k] = zahl('li-' + k, a, b); const id = i => { const m = wert(i) || ''; if (m && !/^[\w.:-]{3,80}$/.test(m)) throw new Error('Eine Modell-ID besteht nur aus Buchstaben, Ziffern, Punkt und Bindestrich.'); return m; }; merkeE({ modelle: { denker: id('e-mdenker'), arbeiter: id('e-marbeiter') }, arbeiter: Number(wert('e-arbeiter')), limits: l, tiefe: wert('e-tiefe') }); leere('e-mdenker', 'e-marbeiter', 'e-arbeiter'); Object.keys(l).forEach(k => leere('li-' + k)); leere('e-tiefe'); meldung('Gespeichert.'); M.pumpe(); },
+  ton() { merkeE({ ton: wert('e-ton'), sprache: wert('e-sprache') || 'Deutsch', derb: wert('e-derb'), coaching: wert('e-coaching'), ueber: wert('e-ueber'), ueberweb: wert('e-ueberweb'), sofort: wert('e-sofort') }); leere('e-ton', 'e-sprache', 'e-derb', 'e-coaching', 'e-ueber', 'e-ueberweb', 'e-sofort'); meldung('Gespeichert.'); },
+  messen() { messen(); }, sichern() { sichere(`kontrollzentrum-${K.tag()}.json`, sicherung()); }, sichernkopie() { kopiere(sicherung()); },
   alles() { M.notHalt(); LISTEN.forEach(l => [...S[l]].forEach(o => vergiss(l, o))); Object.keys(S.mem).forEach(i => [...S.mem[i]].forEach(o => vergiss('mem-' + i, o))); S.e = {}; merkeE(); meldung('Alles gelöscht.'); gehe('#zentrale'); },
   mikro(v) { if (ui.hoert) { const alt = ui.hoert; S.mikro.stop().catch(() => {}); if (alt === v) return; return; } const s = S.mikro.start({ language: 'de' }); ui.hoert = v; s.catch(e => { ui.hoert = ''; zeichne(); if (e?.code !== 'stopped' && e?.code !== 'dismissed') meldung(e?.code === 'not_granted' ? 'Das Mikrofon ist für diese Seite nicht erlaubt. Tippen geht immer.' : 'Diktieren hat nicht geklappt. Versuche es noch einmal.'); }); },
 };
@@ -163,14 +166,14 @@ seite.addEventListener('change', e => {
   if (t.dataset.a === 'auf') { merkeE({ aufbewahrung: Number(t.value) || 0 }); leere(t.id); meldung('Gilt ab dem nächsten Laden.'); }
   if (t.id === 'e-datei' && t.files[0]) t.files[0].text().then(x => { const n = wiederherstellen(x); meldung(`${V.anz(n, 'Eintrag', 'Einträge')} ergänzt. Vorhandenes blieb unverändert.`); zeichne(); }).catch(x => meldung(x instanceof SyntaxError ? 'Die Datei ist kein gültiges JSON.' : x.message));
 });
-seite.addEventListener('toggle', e => { const k = e.target.dataset?.k; if (k) ui.offen[k] = e.target.open; }, true);
+seite.addEventListener('click', e => { const d = e.target.closest('summary')?.parentElement, k = d?.dataset.k; if (k) ui.offen[k] = !d.open; }); // Nur eigene Klicks merken, nicht das automatische Öffnen.
 seite.addEventListener('keydown', e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && e.target.id?.startsWith('ch-')) { e.preventDefault(); const id = e.target.id.slice(3); ui.entwurf[e.target.id] = e.target.value; if (e.target.value.trim() && !M.grund(id) && !M.laufend.has('chat-' + id)) { A.senden(id); zeichne(); } } });
 
 /* ---------- Leistung ---------- */
 async function messen() {
   const z = []; await new Promise(r => { let l = 0; const f = t => { if (l) z.push(t - l); l = t; z.length < 45 ? requestAnimationFrame(f) : r(); }; requestAnimationFrame(f); });
   const m = [...z].sort((a, b) => a - b)[22], c = document.createElement('canvas'), g = c.getContext('webgl2') || c.getContext('webgl'), i = performance.getEntriesByType('resource').filter(r => /\/img\//.test(r.name)), kb = i.reduce((s, r) => s + (r.encodedBodySize || 0), 0) / 1024, k = (x, e = '') => x === undefined || x === null || x === 0 ? 'Unbekannt' : x + e;
-  ui.messung = [['Bildabstand', `${m.toFixed(1).replace('.', ',')} ms (${Math.round(1000 / m)} Bilder/s)`, 'Gemessen, 45 Bilder in Ruhe'], ['Dauerhafte Animation', 'Keine', 'Die Seite zeichnet nur bei Änderungen'], ['Bilder geladen', kb ? `${i.length}, ${Math.round(kb)} KB` : `${i.length}, Größe unbekannt`, 'Gemessen'], ['Bildprofil', { aus: 'Aus', hoch: 'Hoch' }[S.e.bilder] || 'Sparsam', 'Deine Einstellung'], ['Prozessorkerne', k(navigator.hardwareConcurrency), 'Angabe des Browsers, kann gerundet sein'], ['Arbeitsspeicher', k(navigator.deviceMemory, ' GB'), 'Grobe Angabe des Browsers'], ['Fenster', `${innerWidth} × ${innerHeight}, Pixeldichte ${String(devicePixelRatio).replace('.', ',')}`, 'Gemessen'], ['WebGL', g ? `Vorhanden, Texturen bis ${g.getParameter(g.MAX_TEXTURE_SIZE)} px` : 'Nicht verfügbar', 'Geprüft, wird hier nicht genutzt'], ['Auslastung und Temperatur der Grafikkarte', 'Nicht messbar', 'Browser geben das nicht heraus']];
+  ui.messung = [['Bildabstand', `${m.toFixed(1).replace('.', ',')} ms (${Math.round(1000 / m)} Bilder/s)`, 'Gemessen, 45 Bilder in Ruhe'], ['Bewegung', H.laeuft() ? 'Läuft, weil gearbeitet wird' : 'Keine', 'Das Gehirn bewegt sich nur bei echter Arbeit'], ['Bilder geladen', kb ? `${i.length}, ${Math.round(kb)} KB` : `${i.length}, Größe unbekannt`, 'Gemessen'], ['Bildprofil', { aus: 'Aus', hoch: 'Hoch' }[S.e.bilder] || 'Sparsam', 'Deine Einstellung'], ['Prozessorkerne', k(navigator.hardwareConcurrency), 'Angabe des Browsers, kann gerundet sein'], ['Arbeitsspeicher', k(navigator.deviceMemory, ' GB'), 'Grobe Angabe des Browsers'], ['Fenster', `${innerWidth} × ${innerHeight}, Pixeldichte ${String(devicePixelRatio).replace('.', ',')}`, 'Gemessen'], ['WebGL', g ? `Vorhanden, Texturen bis ${g.getParameter(g.MAX_TEXTURE_SIZE)} px` : 'Nicht verfügbar', 'Geprüft, wird hier nicht genutzt'], ['Auslastung und Temperatur der Grafikkarte', 'Nicht messbar', 'Browser geben das nicht heraus']];
   g?.getExtension('WEBGL_lose_context')?.loseContext(); if (m > 40 && S.e.bilder === 'hoch') { merkeE({ bilder: 'sparsam' }); meldung('Die Anzeige war langsam. Das Bildprofil steht jetzt auf Sparsam.'); } zeichne();
 }
 

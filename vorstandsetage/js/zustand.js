@@ -5,7 +5,7 @@ export const LISTEN = ['agenten', 'projekte', 'aufgaben', 'sitzungen', 'vorschla
 export const S = {
   phase: 'laden', hinweis: '', e: {}, mem: {},
   agenten: [], projekte: [], aufgaben: [], sitzungen: [], vorschlaege: [], toepfe: [], konto: [], chat: [], tage: [],
-  ki: null, kiStand: 'wartet', suche: false, stufen: null, tts: null, mikro: null, speichern: null,
+  ki: null, kiStand: 'wartet', suche: false, werkzeuge: false, stufen: null, tts: null, mikro: null, speichern: null,
 };
 export const ui = { entwurf: {}, sicher: '', offen: {}, messung: null };
 const RUF = new Set(); export const beiAenderung = f => RUF.add(f); export const melde = () => RUF.forEach(f => f());
@@ -37,7 +37,7 @@ export const merkeE = (aend = {}) => { Object.assign(S.e, aend); schreibe(`${bas
 
 export const team = () => {
   const ae = new Map(S.agenten.map(a => [a.id, a]));
-  return [...TEAM.map(a => ({ version: 1, ...a, ...ae.get(a.id) })), ...S.agenten.filter(a => a.eigen).map(a => ({ web: false, stimme: 'buttery', version: 1, ...a }))].filter(a => !a.entfernt);
+  return [...TEAM.map(a => ({ version: 1, web: true, ...a, ...ae.get(a.id) })), ...S.agenten.filter(a => a.eigen).map(a => ({ web: true, stimme: 'buttery', version: 1, ...a }))].filter(a => !a.entfernt);
 };
 export const person = id => team().find(a => a.id === id) || (id === 'archiv' ? null : { ...(TEAM.find(a => a.id === id) || S.agenten.find(a => a.id === id) || { name: 'Ehemalige Rolle', rolle: '', kurz: '' }), id });
 export const finde = (l, id) => S[l].find(x => x.id === id);
@@ -50,7 +50,7 @@ const mitZeit = (p, ms) => Promise.race([p, new Promise((_, r) => setTimeout(() 
 export async function lade() {
   const c = window.claude;
   if (!c?.use) { S.phase = 'bereit'; S.kiStand = 'aus'; S.hinweis = 'Ohne Claude-Umgebung geöffnet: Nichts wird gespeichert, und das Team kann nicht arbeiten.'; return melde(); }
-  c.use('sample').then(async s => { S.ki = s; S.kiStand = s ? 'an' : 'aus'; if (s) { const l = await s.limits().catch(() => null); S.suche = !!l?.webSearch; S.stufen = l?.modelTiers || null; } melde(); });
+  c.use('sample').then(async s => { S.ki = s; S.kiStand = s ? 'an' : 'aus'; if (s) { const l = await s.limits().catch(() => null); S.suche = !!l?.webSearch; S.werkzeuge = !!l?.tools; S.stufen = l?.modelTiers || null; } melde(); });
   for (const [n, k] of [['tts', 'tts'], ['dictation', 'mikro'], ['downloads', 'speichern']]) c.use(n).then(x => { S[k] = x; melde(); }, () => {});
   try {
     const [d, u] = await mitZeit(Promise.all([c.use('db'), c.use('user')]), 60000), id = d && u && await u.id(); if (!id) throw { code: 'kein-speicher' };
@@ -63,8 +63,8 @@ export async function lade() {
     ids.forEach((i, k) => { S.mem[i] = m[k].docs.map(x => ({ ...structuredClone(x.data()), id: x.id })); });
     S.aufgaben.sort((a, b) => a.at - b.at || (a.nr || 0) - (b.nr || 0)); S.konto.sort((a, b) => a.at - b.at);
     // Nach dem Neuladen läuft nichts mehr: ehrlich als angehalten zeigen, nie still neu starten.
-    S.aufgaben.forEach(t => { t.braucht ??= []; if (t.st === 'läuft') { t.st = 'gestoppt'; t.fehler = 'Die Seite wurde geschlossen, während diese Aufgabe lief.'; } });
-    S.projekte.forEach(p => delete p.plant); S.toepfe.forEach(t => delete t.rechnet);
+    S.aufgaben.forEach(t => { t.braucht ??= []; t.arbeiter?.forEach(w => { if (w.st === 'läuft') w.st = 'wartet'; }); if (t.st === 'läuft') { t.st = 'gestoppt'; t.fehler = 'Die Seite wurde geschlossen, während diese Aufgabe lief.'; } });
+    S.projekte.forEach(p => { delete p.plant; delete p.los; }); S.toepfe.forEach(t => delete t.rechnet);
     const tage = S.e.aufbewahrung; if (tage) { const g = tag(new Date(Date.now() - tage * 864e5)); S.tage.filter(t => t.id < g).forEach(t => vergiss('tage', t)); }
   } catch (x) {
     db = null; S.hinweis = x?.code === 'kein-speicher' ? 'Kein Speicher verfügbar. Alles bleibt nur bis zum Neuladen erhalten.' : 'Deine Daten konnten nicht geladen werden. Zum Schutz wird gerade nichts gespeichert. Lade die Seite neu.';

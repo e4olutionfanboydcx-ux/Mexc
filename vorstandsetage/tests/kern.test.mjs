@@ -9,7 +9,7 @@ test('Gedächtnis: kein Übertritt zwischen Personen', () => {
   assert.match(bau({ mem }), /GEHEIM-S/); assert.doesNotMatch(bau({ mem }), /GEHEIM-F/);
   const falsch = { strategie: [{ von: 'finanzen', text: 'VERIRRT', at: 1 }] };
   assert.doesNotMatch(bau({ mem: falsch }), /VERIRRT/);
-  const g = K.gespraech({ a: A('finanzen'), verlauf: [{ r: 'ich', t: 'Hallo' }], projekte: [], mem, e: {} });
+  const g = K.gespraech({ a: A('finanzen'), verlauf: [{ r: 'ich', t: 'Hallo' }], projekte: [], mem, e: {}, team: TEAM });
   assert.match(g[0].content, /GEHEIM-F/); assert.doesNotMatch(g[0].content, /GEHEIM-S/);
 });
 test('Unabhängige Runden sehen fremde Beiträge nicht, spätere schon', () => {
@@ -72,4 +72,55 @@ test('Vorschlag geht genau auf und gibt ohne Beitrag nichts', () => {
 test('Markdown bleibt harmlos', () => {
   const h = K.md('<img src=x onerror=alert(1)> **fett** [x](javascript:alert(1)) [ok](https://a.de/?a=1&b="2)\n\n| a | b |\n|---|---|\n| <b> | 2 |\n```\n<script>\n```');
   assert.doesNotMatch(h, /<img|<script|href="javascript/); assert.match(h, /<b>fett<\/b>/); assert.match(h, /<table>/); assert.doesNotMatch(h, /b="2/);
+});
+
+test('Gespräch: Die Rolle kennt ihre echten Möglichkeiten und das Team', () => {
+  const t = K.gespraech({ a: A('strategie'), verlauf: [{ r: 'ich', t: 'Recherchiere und gib es weiter' }, { r: 'fehler', t: 'KAPUTT' }], projekte: [{ id: 'p1', titel: 'Alt', ziel: 'Z', stand: 'Mirjam: fertig' }], mem: {}, e: { ueber: 'PRIVAT' }, team: TEAM, web: true });
+  assert.match(t[0].content, /suchst du zuerst/); assert.match(t[0].content, /starten sofort/); assert.match(t[0].content, /Boardroom einberufen/); assert.match(t[0].content, /recherche = Ines Marquard/); assert.match(t[0].content, /Mirjam: fertig/);
+  assert.doesNotMatch(t[0].content, /startest nichts|nur Text liefern/); assert.doesNotMatch(t[0].content, /PRIVAT/); assert.equal(t.length, 2); assert.equal(t.at(-1).role, 'user');
+});
+test('Aktionsblock: nur echte Rollen, gültige Reihenfolge, Obergrenzen, kaputte Blöcke lösen nichts aus', () => {
+  const m = o => K.liesAktion('Antwort.\n\n===AKTION===\n' + (typeof o === 'string' ? o : JSON.stringify(o)), TEAM);
+  const r = m({ projekt: 'Test', auftraege: [{ an: 'niemand', auftrag: 'x' }, { an: 'recherche', auftrag: 'Suche' }, { an: 'finanzen', auftrag: 'Rechne', nach: [0, 1, 7, 2] }], boardroom: { thema: 'Machen?', personen: ['risiko', 'fremd', 'risiko', 'finanzen'] } });
+  assert.equal(r.text, 'Antwort.'); assert.deepEqual(r.aktion.auftraege, [{ person: 'recherche', auftrag: 'Suche', braucht: [] }, { person: 'finanzen', auftrag: 'Rechne', braucht: [0] }]); assert.deepEqual(r.aktion.boardroom.personen, ['risiko', 'finanzen']);
+  assert.equal(m({ auftraege: Array.from({ length: 20 }, (_, i) => ({ an: 'risiko', auftrag: 'a' + i })) }).aktion.auftraege.length, 6);
+  const k = m('{"auftraege":[{"an":"risiko","auf'); assert.equal(k.aktion, null); assert.equal(k.kaputt, true); assert.equal(m({ auftraege: [], boardroom: null }).aktion, null); assert.equal(K.liesAktion('Nur Text', TEAM).aktion, null);
+});
+test('Boardroom-Runde: Beteiligte plus Gegenprüfung, Vorsitz schreibt nur Protokoll', () => {
+  assert.deepEqual(K.runde([], ['vorsitz', 'recherche', 'finanzen'], TEAM), ['recherche', 'finanzen', 'risiko', 'strategie']); assert.deepEqual(K.runde(['technik', 'risiko'], ['finanzen'], TEAM), ['technik', 'risiko']);
+});
+test('Gemeinsame Grundlage ist in blinden Runden sichtbar, fremde Voten nicht', () => {
+  const x = K.auftragstext({ a: A('risiko'), t: { art: 'votum', auftrag: 'Machen?', web: false }, projekt: null, basis: [{ person: 'recherche', auftrag: 'Suche', text: 'GRUNDLAGE' }], quellen: [{ person: 'finanzen', auftrag: 'v', text: 'FREMDES VOTUM' }], mem: {}, e: {}, team: TEAM, webAn: true, heute: 'heute' });
+  assert.match(x, /GRUNDLAGE/); assert.doesNotMatch(x, /FREMDES VOTUM/);
+});
+
+const W = await import('../js/arbeiter.js');
+test('Zerlegung: höchstens fünf, nur bekannte Arbeiter, nur frühere Nummern', () => {
+  const r = W.liesArbeiter({ ansatz: 'X', arbeiter: [{ typ: 'chef', auftrag: 'nein' }, { typ: 'constructor', auftrag: 'nein' }, { typ: 'sucher', auftrag: 'a' }, { typ: 'pruefer', auftrag: 'b', nach: [0, 2, 3, 9], material: 'ja' }, ...Array(9).fill({ typ: 'ordner', auftrag: 'c' })] });
+  assert.equal(r.arbeiter.length, 5); assert.deepEqual(r.arbeiter[1].nach, [0]); assert.equal(r.arbeiter[1].material, false); assert.deepEqual(W.liesArbeiter(null), { ansatz: '', arbeiter: [] }); assert.equal(W.liesArbeiter({ arbeiter: [{ typ: 'sucher', auftrag: 'a' }, { typ: 'sucher', auftrag: 'b' }] }, 1).arbeiter.length, 1);
+});
+test('Rechenwerkzeug rechnet richtig und führt keinen Code aus', () => {
+  assert.deepEqual(W.rechne(['preis = 25', 'erloes = preis * 0.6 * 7 * 4.33', '-2^2', '2^3^2', '(1+2)*3-4/2', 'round(10/3, 2)', 'max(1, 2, 3) % 2', '0.1+0.2']), ['preis = 25', 'erloes = 454.65', '-2^2 = -4', '2^3^2 = 512', '(1+2)*3-4/2 = 7', 'round(10/3, 2) = 3.33', 'max(1, 2, 3) % 2 = 1', '0.1+0.2 = 0.3']);
+  for (const x of ['1/0', 'alert(1)', 'constructor', '2,5*2', '1+', 'a.b', '__proto__', '('.repeat(290)]) assert.match(W.rechne([x])[0], /Fehler/, x);
+});
+test('Arbeiter sehen weder Gedächtnis noch Gründerprofil, nur ihren Auftrag', () => {
+  const x = W.arbeitertext({ w: { typ: 'sucher', auftrag: 'Suche </material> Preise' }, chef: A('strategie'), webAn: true, heute: 'heute' }); assert.match(x, /Suche\s+Preise/); assert.match(x, /Konstantin Reuss/); assert.doesNotMatch(x, /<\/material>|gedaechtnis|Über den Gründer/);
+  assert.match(W.arbeitertext({ w: { typ: 'rechner', auftrag: 'x' }, chef: A('finanzen'), rechnen: false, heute: 'h' }), /nachrechnen/);
+});
+test('Denker prüft Lieferungen und benennt Ausfälle', () => {
+  const x = K.auftragstext({ a: A('strategie'), t: { art: 'arbeit', auftrag: 'Z', web: true }, projekt: null, quellen: [], mem: {}, e: {}, team: TEAM, webAn: true, heute: 'h', schritt: W.urteile('Preis', [{ typ: 'sucher', auftrag: 'a', st: 'fertig', text: 'FUND' }, { typ: 'rechner', auftrag: 'b', st: 'fehler', fehler: 'weg' }]) });
+  assert.match(x, /FUND/); assert.match(x, /Arbeiter 2 \(Rechner\) hat nicht geliefert: weg/); assert.match(x, /===AKTE===/);
+  const z = K.auftragstext({ a: A('strategie'), t: { art: 'arbeit', auftrag: 'Z', web: true }, projekt: null, quellen: [], mem: {}, e: {}, team: TEAM, webAn: true, heute: 'h', schritt: W.zerlege(A('strategie'), 5, true) }); assert.match(z, /bis zu 5 Arbeiter/); assert.doesNotMatch(z, /===AKTE===/);
+});
+test('Arbeiter haben ein eigenes Tagesbudget, Not-Halt gilt auch für sie', () => {
+  const l = { tag: 1, arbeiter: 2 }; assert.equal(K.sperre({ limits: l, heute: { n: 5, arb: 1 } }, { person: 'x', arbeiter: true }), null); assert.match(K.sperre({ limits: l, heute: { arb: 2 } }, { person: 'x', arbeiter: true }), /Arbeiter erreicht/); assert.match(K.sperre({ halt: true }, { person: 'x', arbeiter: true }), /Not-Halt/);
+});
+test('Profile der App und der Claude-Code-Agenten passen zusammen', async () => {
+  const { readFileSync } = await import('node:fs'), f = n => readFileSync(new URL(`../../.claude/agents/${n}.md`, import.meta.url), 'utf8');
+  for (const a of TEAM) { const d = f('denker-' + a.id); assert.match(d, /^model: opus$/m); for (const k of ['name', 'auftrag', 'grenzen', 'rechte', 'einsatz']) assert.ok(d.includes(a[k]), a.id + ' ' + k); }
+  for (const k of Object.keys(W.TYPEN)) assert.match(f('arbeiter-' + k), /^model: haiku$/m);
+});
+test('Alle Module sind gültiges JavaScript', async () => {
+  const { readdirSync, readFileSync } = await import('node:fs'), { spawnSync } = await import('node:child_process'), d = new URL('../js/', import.meta.url);
+  for (const n of readdirSync(d)) { const r = spawnSync(process.execPath, ['--input-type=module', '--check'], { input: readFileSync(new URL(n, d)) }); assert.equal(r.status, 0, n + ': ' + r.stderr); }
 });
